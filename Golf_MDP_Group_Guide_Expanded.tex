@@ -1,0 +1,189 @@
+\documentclass[11pt]{article}
+\usepackage[margin=.85in]{geometry}
+\usepackage{amsmath,amssymb,booktabs,tikz,xcolor}\usetikzlibrary{arrows.meta,positioning}
+\definecolor{pine}{HTML}{235743}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\begin{document}
+{\color{pine}\LARGE\bfseries Golf as a Markov Decision Process}\par
+{\large STOR 543 -- Group methodology overview}\par
+\hrule
+\section{Objective and course representation}
+Our goal is to determine which club and aiming direction minimize the expected number of strokes needed to finish a golf hole, accounting for uncertainty and penalties.
+
+We represent any hole as a two-dimensional grid. Each grid point corresponds to a ball location $(x,y)$ in yards and has a terrain label, such as fairway, rough, bunker, green, water, or out of bounds. The tee and pin are specified separately. Changing the terrain matrix and pin location allows us to model different holes without changing the basic MDP algorithm.
+\begin{center}
+\begin{tikzpicture}[scale=.55]
+\fill[green!35!gray] (0,0) rectangle (12,7);
+\fill[green!35] (1,2) rectangle (10,5);
+\fill[green!18] (10,2) rectangle (12,5);
+\fill[cyan!45] (6,0) rectangle (9,2);
+\fill[yellow!35] (8,5) rectangle (10,6);
+\draw[black!35,step=1] (0,0) grid (12,7);
+\draw (0,0) rectangle (12,7);
+\fill[white] (1.5,3.5) circle (.16);\draw (1.5,3.5) circle (.16);
+\fill (11.5,3.5) circle (.13);\draw (11.5,3.5)--(11.5,4.5)--(12,4.25)--(11.5,4);
+\node[below] at (1.5,3.3) {\scriptsize Tee};\node[below] at (11.5,3.3) {\scriptsize Pin};
+\node at (4,4) {\small Fairway};\node at (7.5,1) {\small Water};\node at (9,5.5) {\scriptsize Sand};\node at (3,6) {\small Rough};
+\end{tikzpicture}\par\small Illustrative grid only; no particular hole layout is assumed.
+\end{center}
+With grid spacing $g$, a rectangular domain of width $W$ and length $L$ has approximately $(W/g)(L/g)$ cells. Smaller spacing improves spatial precision but increases computation. The current approach uses a coarse grid for full shots and separate, finer distance categories for putting.
+\section{States and actions}
+A state $s=(x,y)$ describes the current ball location. The lie and distance to the pin follow from that location. On the green, the state instead represents remaining putting distance. A special absorbing state $\Delta$ represents a completed hole.
+
+An action $a=(c,\alpha)$ consists of a club or shot type $c$ and an intended angular offset $\alpha$ from the direction toward the pin. Available actions depend on the lie; for example, bunker shots use a restricted set of clubs. On the green, the action is to putt.
+\newpage
+\section{Modeling a shot}
+For each club, specify three parameters: expected distance $\mu_c$ (yards), distance standard deviation $\sigma_{D,c}$ (yards), and angular standard deviation $\sigma_{\theta,c}$ (degrees). For example, a driver with parameters $(250,20,5)$ has nominal distance 250 yards, distance SD 20 yards, and angular SD 5 degrees.
+
+Let $k$ be a golfer skill multiplier, with smaller values indicating greater accuracy. Let $d_\ell$ and $m_\ell$ be lie multipliers for distance and dispersion. Using independent standard normal variables $Z_1,Z_2$, simulate distance as
+\[
+D=\max\{0,\mu_c d_\ell+\sigma_{D,c}km_\ell Z_1\}.
+\]
+The maximum prevents negative distances. Rough and bunkers can reduce expected distance and increase uncertainty.
+
+If the pin is at $(x_p,y_p)$, the direction toward it from $(x,y)$ is
+\[
+\phi(s)=\operatorname{atan2}(y_p-y,x_p-x).
+\]
+The actual shot angle (in radians) is
+\[
+\Theta=\phi(s)+\frac{\pi}{180}(\alpha+\sigma_{\theta,c}km_\ell Z_2).
+\]
+An offset of zero aims directly at the pin. Other offsets allow the golfer to aim away from hazards. The direction is recalculated from the new ball location after each shot.
+
+\begin{center}
+\begin{tikzpicture}[scale=.85,>=Stealth]
+\coordinate (B) at (0,0);\coordinate (P) at (5,3);
+\draw[->,gray] (B)--(6,0) node[right]{$+x$};
+\draw[->,gray] (B)--(0,4) node[above]{$+y$};
+\draw[dotted] (5,0)--(P);\draw[<->] (0,-.4)--(5,-.4) node[midway,below]{$x_p-x$};
+\draw[<->] (5.4,0)--(5.4,3) node[midway,right]{$y_p-y$};
+\draw[thick,pine,->] (B)--(P);\fill (P) circle (.08) node[above right]{Pin};
+\fill (B) circle (.08) node[below left]{Ball};
+\draw (1.2,0) arc (0:30.96:1.2);\node at (1.6,.38) {$\phi$};
+\end{tikzpicture}\par\small Figure 2. The reference angle is measured counterclockwise from the positive $x$ axis.
+\end{center}
+For example, if the pin is 30 yards to the right and 40 yards ahead, its distance is $\sqrt{30^2+40^2}=50$ yards and $\phi=\operatorname{atan2}(40,30)=53.13^\circ$. A $+15^\circ$ offset gives an intended direction of $68.13^\circ$. A random error of $-4^\circ$ produces an actual direction of $64.13^\circ$.
+\newpage
+\subsection*{Aiming choices and random error}
+\begin{center}
+\begin{tikzpicture}[scale=.9,>=Stealth]
+\coordinate (B) at (0,0);
+\foreach \a in {-30,-15,0,15,30}{
+\draw[->,pine!75] (B)--({90+\a}:4.4) node[above] {$\a^\circ$};}
+\draw[very thick,orange!85!black,->] (B)--(101:3.6) node[left]{Actual shot};
+\draw[thick] (0,1.4) arc (90:105:1.4);\node at (-.36,1.7) {$\alpha$};
+\draw[orange!85!black] (105:2.3) arc (105:101:2.3);
+\fill (B) circle (.08) node[below]{Ball};
+\fill (0,4.8) circle (.08) node[above]{Pin};
+\node[align=left] at (5,2.4) {Positive offset: counterclockwise\\Negative offset: clockwise\\Orange: random error from $+15^\circ$};
+\end{tikzpicture}\par\small Figure 3. Offsets are relative to the pin direction, not the horizontal axis.
+\end{center}
+The optimizer chooses the club and intended offset; it does not choose the random error. The five offsets currently used are $-30,-15,0,15,30$ degrees. Aiming away from the pin can reduce the probability of landing in a hazard.
+\begin{center}
+\begin{tikzpicture}[scale=.8,>=Stealth]
+\fill[green!20] (-.5,-.5) rectangle (10,5);
+\coordinate (P) at (8,4);\coordinate (A) at (1,1);\coordinate (B) at (5,2.5);
+\draw[->,thick,pine] (A)--(P);\draw[->,thick,blue!70!black] (B)--(P);
+\draw[dashed] (A)--(4,1);\draw[dashed] (B)--(8,2.5);
+\draw (2,1) arc (0:23.2:1);\draw (6,2.5) arc (0:26.565:1);
+\node at (2.5,1.3) {$\phi_1$};\node at (6.5,2.8) {$\phi_2$};
+\fill (A) circle (.08) node[below]{First location};\fill (B) circle (.08) node[below]{New location};\fill (P) circle (.08) node[above]{Pin};
+\end{tikzpicture}\par\small Figure 4. Recompute the reference direction after observing each shot outcome.
+\end{center}
+The resulting landing position is calculated using trigonometry:
+\[
+ x'=x+D\cos\Theta,\qquad y'=y+D\sin\Theta.
+\]
+We map this position to the nearest grid point and look up its terrain. A green landing becomes a putting-distance state. Putting uses a separate probability of holing out that decreases with distance; missed putts transition to a remaining-distance category.
+\newpage
+\section{Transition probabilities and stroke costs}
+For every playable state $s$ and available action $a$, simulate $M$ shots using the model above. If $n_j$ shots result in state $j$, estimate
+\[
+ p(j\mid s,a)=\frac{n_j}{M}.
+\]
+For example, if 500 shots yield 300 fairway landings, 150 rough landings and 50 water outcomes, the corresponding aggregate probabilities are $0.60$, $0.30$ and $0.10$. In the actual MDP we retain individual destination states, not just terrain totals.
+
+Each shot costs one stroke. Water and out-of-bounds outcomes add one penalty stroke and, in the current simplified implementation, return the ball to its previous location. Thus the expected immediate cost is
+\[
+ C(s,a)=1+\Pr(\text{water or out of bounds}\mid s,a).
+\]
+The completed state has zero cost and remains completed.
+\section{Solving the MDP using backward induction}
+Let $V_h(s)$ be the minimum expected remaining cost from state $s$ when $h$ decisions remain. We use a finite horizon $H$ and assign a terminal penalty $B$ if the hole is unfinished:
+\[
+ V_0(s)=\begin{cases}0&s=\Delta,\\ B&s\ne\Delta.\end{cases}
+\]
+For $h=1,\ldots,H$, compute the Bellman equation
+\[
+ \boxed{V_h(s)=\min_{a\in A_s}\left[C(s,a)+\sum_{j\in S}p(j\mid s,a)V_{h-1}(j)\right].}
+\]
+
+The first term is the cost of the current shot, including expected penalties. The second is a probability-weighted average of the cost of finishing from each possible next state. We evaluate this sum for every available action, then keep the smallest result. Define $Q_h(s,a)$ as the expression inside the brackets. The optimal decision is
+\[
+\pi_h^*(s)\in\arg\min_{a\in A_s}Q_h(s,a).
+\]
+The minimum gives the value; the argmin gives the club and aiming offset. For the absorbing state, $p(\Delta\mid\Delta,a)=1$ and $C(\Delta,a)=0$, so $V_h(\Delta)=0$ for all $h$.
+\subsection*{What the horizon means}
+$H$ is the maximum number of shot decisions (currently 15), not the maximum golf score. The index $h$ counts decisions remaining. A shot into water uses one decision but costs two strokes. The terminal penalty $B$ (currently 20) is a modeling device, not an actual golf penalty. The objective is expected strokes incurred plus this penalty if the hole remains unfinished.
+\newpage
+\subsection*{How backward induction builds the solution}
+We initially know only $V_0$. For each successive $h$, we calculate values for every state using the previous row of values. This does not require knowing the actual sequence of shots in advance.
+\begin{center}
+\begin{tikzpicture}[>=Stealth,node distance=8mm, every node/.style={font=\small}]
+\foreach \i/\lab in {0/{Terminal},1/{One shot left},2/{Two shots left},3/{Three shots left},4/{Full horizon}}{
+\node[draw=pine,rounded corners,fill=green!7,minimum width=2.6cm,minimum height=1.15cm,align=center] (n\i) at (2.9*\i,0) {\lab\\$V_{\ifnum\i=4 H\else\i\fi}$};}
+\foreach \i/\j in {0/1,1/2,2/3,3/4}{\draw[->,thick] (n\i)--(n\j);}
+\end{tikzpicture}\par\small Figure 5. Computation proceeds from zero remaining decisions to the full horizon.
+\end{center}
+\textbf{Worked example.} Consider a deliberately small model with two playable states: near the pin ($N$) and farther away ($F$), plus $\Delta$. Let $B=20$. A putt from $N$ holes out with probability $0.8$ and otherwise stays at $N$. From $F$, a safe shot reaches $N$ with probability 1; a risky shot holes out with probability $0.3$ and otherwise stays at $F$ with a penalty stroke. These are illustrative probabilities, not notebook estimates.
+
+At $h=0$, $V_0(N)=V_0(F)=20$ and $V_0(\Delta)=0$.
+
+At $h=1$, the near-state value is
+\[V_1(N)=1+0.8(0)+0.2(20)=5.\]
+At the far state, the safe and risky actions have values
+\begin{align*}
+Q_1(F,\text{safe})&=1+V_0(N)=21,\\
+Q_1(F,\text{risky})&=1.7+0.3(0)+0.7(20)=15.7.
+\end{align*}
+Thus $V_1(F)=15.7$ and the risky action is preferred with only one shot left.
+
+At $h=2$, reuse the values just calculated:
+\begin{align*}
+V_2(N)&=1+0.2(5)=2,\\
+Q_2(F,\text{safe})&=1+5=6,\\
+Q_2(F,\text{risky})&=1.7+0.7(15.7)=12.69.
+\end{align*}
+Now $V_2(F)=6$ and the safe action is optimal. With more time available, laying up becomes worthwhile.
+\begin{center}
+\begin{tabular}{ccccc}\toprule
+$h$ & $V_h(\Delta)$ & $V_h(N)$ & $V_h(F)$ & Best action at $F$\\\midrule
+0&0&20&20&--\\1&0&5&15.7&Risky\\2&0&2&6&Safe\\3&0&1.4&3&Safe\\\bottomrule
+\end{tabular}
+\end{center}
+\newpage
+\subsection*{Applying the same calculation to the full golf grid}
+For each club-angle action $a$, store a transition matrix $P_a$ with entries $[P_a]_{sj}=p(j\mid s,a)$ and a cost vector $C_a$ with entries $C(s,a)$. Then the calculation for all states at once is
+\[Q_h(\cdot,a)=C_a+P_aV_{h-1}.\]
+Invalid actions are excluded (or assigned infinite cost). Sparse matrices avoid storing the many zero transition probabilities. For each state, take the minimum across actions and save both the value and the action index. Repeat for $h=1,\ldots,H$.
+
+\subsection*{Using the computed policy to play a hole}
+Unlike the computation, simulated play starts with $h=H$. At each step, select the stored action for the current state and remaining horizon, sample the next state and stroke cost, and decrease $h$ by one. Stop when the ball is holed or $h=0$.
+\begin{center}
+\begin{tikzpicture}[>=Stealth]
+\node[draw,rounded corners,align=center] (a) at (0,0) {Tee\\$h=15$};
+\node[draw,rounded corners,align=center] (b) at (4,0) {Observed lie\\$h=14$};
+\node[draw,rounded corners,align=center] (c) at (8,0) {Next state\\$h=13$};
+\node[draw,rounded corners,align=center] (d) at (11,0) {$\Delta$\\Stop};
+\draw[->,thick] (a)--(b) node[midway,above] {$\pi_{15}^*$};
+\draw[->,thick] (b)--(c) node[midway,above] {$\pi_{14}^*$};
+\draw[->,thick] (c)--(d) node[midway,above] {$\pi_{13}^*$};
+\end{tikzpicture}\par\small Figure 6. An illustrative three-shot realization. Actual outcomes determine the next action.
+\end{center}
+The policy is a lookup table indexed by state and remaining decisions, not a fixed list of shots. We can reuse it for many simulated rounds on the same hole and golfer model. Changing the geometry or golfer parameters requires rebuilding the transition model and solving again.
+\section{Experiments and limitations}
+Simulate play under the optimal policy and compare it with aggressive (longer, direct shots) and conservative (shorter, safer targets) heuristics. Compare mean strokes, completion rates and the penalized objective. Repeat for different holes, golfer skill levels and hazard configurations.
+
+The model assumes independent distance and angular errors, manually selected club parameters, simplified penalty relief and no explicit ball-flight physics. These assumptions keep the project manageable; the goal is to study strategic decisions, not reproduce every detail of real golf.
+\end{document}
