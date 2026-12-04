@@ -1,0 +1,511 @@
+\documentclass[11pt]{article}
+\usepackage{amsmath,amssymb,booktabs,tikz,xcolor}\usetikzlibrary{arrows.meta,positioning}
+\definecolor{pine}{HTML}{235743}
+\usepackage{titling}
+\setlength{\droptitle}{0cm}
+\usepackage[margin=1in]{geometry}
+\title{Representing Golf as a Markov Decision Process}
+\author{Praneel Hawaldar, Clay Lewis, Samir Mohs, Cooper Widmayer}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage[hidelinks]{hyperref}
+\begin{document}
+\date{}
+
+\maketitle
+
+\section*{Background}
+
+\noindent The sport of golf centers around the main objective of hitting a ball from a starting tee box position to an end location of a hole on a green. A golf hole, the area from the tee box to the hole, can be anywhere from one hundred to seven hundred yards long. The goal is to achieve this objective in the fewest strokes possible. On any given shot, a player has a selection of clubs to pick from based on how far they want to hit the ball. A golf course consists of eighteen holes, with each hole having different characteristics from the others. In general, there are different depths of grass, the fairway and rough, that can be hit into, and there are hazards, such as sand traps and water, that should be avoided. Players generally want to avoid these hazards to minimize expected shots to complete a hole. 
+
+\bigskip
+
+\section*{Objective and course representation}
+
+\noindent With this model we attempt to model which club and aiming direction will minimize the expected number of strokes needed to complete a given golf hole, while considering uncertainty and out-of-bounds related penalties. 
+
+\bigskip
+
+\noindent In this MDP, a golf hole will be modeled as a two dimensional plane. Each grid within the plane corresponds to a ball location $(x,y)$ in yards and has a terrain-type label: fairway, rough, bunker, green, water, or out of bounds. The MDP begins at the pin and ends at the tee, each labeled with distinct icons. By altering the course layouts and pin locations, we are able to model different holes without changing our MDP algorithm.
+
+\begin{center}
+\begin{tikzpicture}[scale=.55]
+\fill[green!35!gray] (0,0) rectangle (12,7);
+\fill[green!35] (1,2) rectangle (10,5);
+\fill[green!18] (10,2) rectangle (12,5);
+\fill[cyan!45] (6,0) rectangle (9,2);
+\fill[yellow!35] (8,5) rectangle (10,6);
+\draw[black!35,step=1] (0,0) grid (12,7);
+\draw (0,0) rectangle (12,7);
+\fill[white] (1.5,3.5) circle (.16);\draw (1.5,3.5) circle (.16);
+\fill (11.5,3.5) circle (.13);\draw (11.5,3.5)--(11.5,4.5)--(12,4.25)--(11.5,4);
+\node[below] at (1.5,3.3) {\scriptsize Tee};\node[below] at (11.5,3.3) {\scriptsize Pin};
+\node at (4,4) {\small Fairway};\node at (7.5,1) {\small Water};\node at (9,5.5) {\scriptsize Sand};\node at (3,6) {\small Rough};
+\end{tikzpicture}\par\small Figure 1. Example grid layout
+\end{center}
+
+\noindent With grid spacing $g$, a rectangular area with dimensions $W$ by $L$ will contain about $(W/g)(L/g)$ cells. Tighter grids improve accuracy but are more computationally costly. The present strategy utilizes a coarse grid for full shots and distance-specific fine grids for putting.
+
+\bigskip
+
+\section*{States and actions}
+
+\noindent The state $s = (x, y)$ is the current position of the ball. The lie and the distance to the pin are derived from the position of the ball. In the green, the state becomes the distance to put the ball into the hole. A special absorbing state $\Delta$ represents a completed hole. The states are the playable cells (tee, fairway, rough and bunker: 199, 468, and 571 cells on the three holes), ten putting-distance bands and the absorbing state $\Delta$, giving 210, 479 and 582 states. Green cells are not states themselves. A ball that lands on the green moves to the putting band closest to its distance from the pin, with defined make probabilities. A ball that lands exactly on the pin cell is not holed automatically, but still has to be putt in.
+
+\bigskip
+
+\noindent Action $a = (c,\alpha)$ refers to the club or type of the stroke used $c$, and the angular offset $\alpha$ from the direction to the pin. Action choice depends on lie rules, so only driver from the tee, only 6 iron and shorter clubs from a bunker, and on the green the only action is to putt.  On the green, the sole action is to putt. The action set has 15 shot types (Table~1) times five aim offsets $\alpha\in\{-30^\circ,-15^\circ,0^\circ,15^\circ,30^\circ\}$, plus the putt, for 76 actions. 
+
+\bigskip
+
+\noindent We have set club parameters used within our simulation. For a club $c$, expected distance in yards is represented by $\mu_c$, distance standard deviation in yards is represented by $\sigma_{D, c}$, and aim standard deviation in degrees is represented by $\sigma_{\theta, c}$. The values listed below are common for a ten handicap, or intermediate, golfer.
+
+\bigskip
+
+
+\begin{center}
+\begin{tabular}{lccc@{\qquad}lccc}
+\toprule
+Club & $\mu_c$ & $\sigma_{D,c}$ & $\sigma_{\theta,c}$ & Club & $\mu_c$ & $\sigma_{D,c}$ & $\sigma_{\theta,c}$\\
+\midrule
+Driver & 265 & 15 & 5 & 9 Iron & 145 & 7 & 3\\
+3 Wood & 235 & 14 & 4.5 & PW & 135 & 6 & 3\\
+Super Hybrid & 225 & 12 & 4 & AW & 120 & 6 & 2.5\\
+4 Hybrid & 210 & 11 & 4 & SW & 110 & 5 & 2\\
+5 Iron & 190 & 10 & 4 & LW & 95 & 5 & 2\\
+6 Iron & 180 & 9 & 4 & Pitch & 40 & 4 & 5\\
+7 Iron & 170 & 8 & 3.5 & Chip & 15 & 3 & 6\\
+8 Iron & 160 & 7 & 3 & & & &\\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\small Table 1. Club-specific distance and angular distribution parameters.
+\end{center}
+
+
+\bigskip
+
+\section*{Modeling a shot}
+
+\subsection*{Shot distance}
+
+
+\noindent For every club, three parameters must be input by the user: expected distance $\mu_c$ (yards), distance standard deviation $\sigma_{D,c}$ (yards), and angular standard deviation $\sigma_{\theta,c}$ (degrees). For example, if a golfer has parameters $(250,20,5)$ for their driver, then their average nominal distance is 250 yards, distance standard deviation is 20 yards, and angular standard deviation is 5 degrees for the driver.
+
+\bigskip
+
+\noindent We introduce $k$ as a golfer skill multiplier, where a smaller value increases distance and decreases dispersion. We also introduce $d_\ell$ and $m_\ell$ as multipliers for whether the shot is on fairway, rough, or bunker, decreasing distance and increasing dispersion when off the fairway. $d_\ell$ represents distance effect and $m_\ell$ represents angular effect. Lastly, we use an independent normal variable $Z_1 \sim N(0,1)$, to randomly simulate dispersions in distance as
+
+\bigskip
+
+\[
+D=\max\{0,\frac{mu_c d_\ell}{k} +\sigma_{D,c}km_\ell Z_1\}.
+\]
+
+\bigskip
+
+\noindent The maximum takes away negative distances. Rough and bunkers can reduce expected distance and increase uncertainty. The values used for $k$ and the lie multipliers in our simulations are as seen here:
+
+\bigskip
+
+\begin{center}\begin{minipage}{\linewidth}\centering
+
+\begin{tabular}{lc@{\hspace{3em}}lcc}
+\toprule
+Skill & $k$ & Lie & $d_\ell$ & $m_\ell$\\
+\midrule
+Advanced & 0.9 & Tee, fairway & 1.00 & 1.0\\
+Intermediate & 1.0 & Rough & 0.85 & 1.3\\
+Beginner & 1.1 & Bunker & 0.65 & 1.5\\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\small Table 2. Golfer skill and terrain-specific multipliers.
+\end{minipage}\end{center}
+
+\bigskip
+
+\noindent Reasonable values of $k$ must be chosen for simulating any golfer. For these values of $k$, they roughly correspond to a 0 handicap (advanced) golfer, 10 handicap (intermediate) golfer, and a 20 handicap (beginner) golfer. As seen, $k<1$ increases distance and decreases spread, while a $k>1$ decreases distance and increases spread.
+
+
+\bigskip
+
+\subsection*{Shot aim}
+
+\noindent To model aim and direction from the hole, we use $(x_p,y_p)$ as location of the hole, and the direction toward it from $(x,y)$ is
+
+\bigskip
+
+\[
+\phi(s)=\operatorname{atan2}(y_p-y,x_p-x).
+\]
+
+\bigskip
+
+\noindent The assumed standard deviation in intended shot angle is $\sigma_{\theta,c}$ and $Z_2 \sim N(0,1)$. Similar to distance, the angular standard deviation is chosen on a per golfer basis.  We model the shot angle in radians as
+
+
+\bigskip
+
+\[
+\Theta=\phi(s)+\frac{\pi}{180}(\alpha+\sigma_{\theta,c}km_\ell Z_2).
+\]
+
+\bigskip
+
+\noindent An offset of zero, i.e. $\alpha = 0$, aims directly at the pin. The other four offsets allow for aiming away from the pin to minimize hazard risk, which is common in real life. The shot angle to the pin is recalculated after each shot. A simple representation is below.
+
+\bigskip
+
+\begin{center}
+\begin{tikzpicture}[scale=.8]
+\coordinate (B) at (0,0);\coordinate (P) at (6,2.6);
+\draw[dashed,gray] (B)--(P) node[right,black]{Pin};
+\draw[->,thick,pine] (B)--(5,3.5) node[above]{Intended direction};
+\draw[->,thick,orange!80!black] (B)--(4.6,2.5) node[right]{Actual shot};
+\fill (B) circle (.07) node[below]{Ball};
+\draw (1.6,.693) arc[start angle=23.43,end angle=35,radius=1.744];
+\node at (2.1,1.25) {$\alpha$};
+\end{tikzpicture}
+\par\smallskip
+\small Figure 2. Intended direction, actual shot direction, and aiming offset $\alpha$.
+\end{center}
+
+\bigskip
+
+\noindent After each shot, we update the ball location with:
+
+\bigskip
+
+\[
+ x'=x+D\cos\Theta,\qquad y'=y+D\sin\Theta.
+\]
+
+\bigskip
+
+\noindent The new ball location gets mapped to the nearest grid point. When on the green, we enter a putting-distance state. Putting uses a scaled down PGA Tour distribution of  probabilities of making putts from certain distances. Missed putts transition into a new state of the remaining distance.
+
+\bigskip 
+
+
+\section*{Transition probabilities and stroke costs}
+
+\noindent For every playable state $s$ and available action $a$, simulate $M$ shots using the model above. If $n_j$ shots result in state $j$, estimate
+
+\bigskip
+
+\[
+ p(j\mid s,a)=\frac{n_j}{M}.
+\]
+
+\bigskip
+
+\noindent For example, if 500 shots yield 300 fairway landings, 150 rough landings and 50 water outcomes, the corresponding aggregate probabilities are $0.60$, $0.30$ and $0.10$. In the actual MDP we retain individual destination states, not just terrain totals.
+
+\bigskip
+
+\noindent Each shot costs one stroke. Water and out-of-bounds outcomes add one penalty stroke and, in the current simplified implementation, return the ball to its previous location. Thus the expected immediate cost is
+
+\bigskip
+
+\[
+ C(s,a)=1+\Pr(\text{water or out of bounds}\mid s,a).
+\]
+
+\bigskip
+
+\noindent The completed state has zero cost and remains completed.
+
+\bigskip
+
+\section*{Solving the MDP using backward induction}
+
+Let $V_h(s)$ be the minimum expected remaining cost from state $s$ when $h$ decisions remain. We use a finite horizon $H$ and assign a terminal penalty $B$ if the hole is unfinished, with $\Delta$ representing a ball in the hole:
+
+\bigskip
+
+\[
+ V_0(s)=\begin{cases}0&s=\Delta,\\ B&s\ne\Delta.\end{cases}
+\]
+
+\bigskip
+
+\noindent For $h=1,\ldots,H$, compute the backwards induction as
+
+\bigskip
+
+\[
+ {V_h(s)=\min_{a\in A_s}\left[C(s,a)+\sum_{j\in S}p(j\mid s,a)V_{h-1}(j)\right].}
+\]
+
+\bigskip
+
+\noindent The first term is the cost of the current shot, including expected penalties. The second is a probability-weighted average of the cost of finishing from each possible next state. We evaluate this sum for every available action, then keep the smallest result. Define $Q_h(s,a)$ as the expression inside the brackets. The optimal decision is
+
+\bigskip
+
+\[
+\pi_h^*(s)\in\arg\min_{a\in A_s}Q_h(s,a).
+\]
+
+\bigskip
+
+\noindent The minimum gives the value; the argmin gives the club and aiming offset. For the absorbing state, $p(\Delta\mid\Delta,a)=1$ and $C(\Delta,a)=0$, so $V_h(\Delta)=0$ for all $h$.
+
+\bigskip
+
+\subsection*{What the horizon means}
+
+\noindent $H$ is the maximum number of shot decisions (currently 15), not the maximum golf score. The index $h$ counts decisions remaining. A shot into water uses one decision but costs two strokes. The terminal penalty $B$ (currently 20) is a modeling device, not an actual golf penalty. The objective is expected strokes incurred plus this penalty if the hole remains unfinished.
+
+\bigskip
+
+
+\subsection*{How backward induction builds the solution}
+
+\noindent We initially know only $V_0$. For each successive $h$, we calculate values for every state using the previous row of values. This does not require knowing the actual sequence of shots in advance.
+
+\bigskip
+
+\begin{center}
+\begin{tikzpicture}[>=Stealth,node distance=8mm, every node/.style={font=\small}]
+\foreach \i/\lab in {0/{Terminal},1/{One shot left},2/{Two shots left},3/{Three shots left},4/{Full horizon}}{
+\node[draw=black,rounded corners,minimum width=2.6cm,minimum height=1.15cm,align=center] (n\i) at (2.9*\i,0) {\lab\\$V_{\ifnum\i=4 H\else\i\fi}$};}
+\foreach \i/\j in {0/1,1/2,2/3,3/4}{\draw[->,thick] (n\i)--(n\j);}
+\end{tikzpicture}\par\small Figure 3. Computation goes from zero remaining decisions to the full horizon.
+\end{center}
+
+\bigskip 
+
+\subsection*{Applying the same calculation to the full golf grid}
+For each club-angle action $a$, store a transition matrix $P_a$ with entries $[P_a]_{sj}=p(j\mid s,a)$ and a cost vector $C_a$ with entries $C(s,a)$. Then the calculation for all states at once is
+
+\bigskip
+
+\[Q_h(\cdot,a)=C_a+P_aV_{h-1}.\]
+
+\bigskip
+
+\noindent Invalid actions are excluded (or assigned infinite cost). Sparse matrices avoid storing the many zero transition probabilities. For each state, take the minimum across actions and save both the value and the action index. Repeat for $h=1,\ldots,H$.
+
+\subsection*{Using the computed policy to play a hole}
+
+Unlike the computation, simulated play starts with $h=H$. At each step, select the stored action for the current state and remaining horizon, sample the next state and stroke cost, and decrease $h$ by one. Stop when the ball is holed or $h=0$.
+
+\bigskip
+
+\begin{center}
+\begin{tikzpicture}[>=Stealth]
+\node[draw,rounded corners,align=center] (a) at (0,0) {Tee\\$h=15$};
+\node[draw,rounded corners,align=center] (b) at (4,0) {Observed lie\\$h=14$};
+\node[draw,rounded corners,align=center] (c) at (8,0) {Next state\\$h=13$};
+\node[draw,rounded corners,align=center] (d) at (11,0) {$\Delta$\\Stop};
+\draw[->,thick] (a)--(b) node[midway,above] {$\pi_{15}^*$};
+\draw[->,thick] (b)--(c) node[midway,above] {$\pi_{14}^*$};
+\draw[->,thick] (c)--(d) node[midway,above] {$\pi_{13}^*$};
+\end{tikzpicture}\par\small Figure 4. An illustrative three-shot realization. Actual outcomes determine the next action.
+\end{center}
+
+\bigskip
+
+The policy is a lookup table indexed by state and remaining decisions, not a fixed list of shots. We can reuse it for many simulated rounds on the same hole and golfer model. Changing the geometry or golfer parameters requires rebuilding the transition model and solving again.
+
+\bigskip
+
+
+
+\section*{Experimental Design}
+
+\noindent We generated 3 different holes to model on: a 150-yard par 3, a 400-yard par 4 and a 500-yard par 5. New holes can be generated by specifying length, width, and terrain placement. We mainly focus on the design and results of the par 4 in this write-up. 
+
+\bigskip
+
+\noindent The par 4 is 130 yards wide and 450 yards long (40 yards past the pin) on a 10-yard grid.  Included are two bunkers, one water hazard, and a 30 by 30 yard grid for the green. This gives 468 playable grid states; The $45 \times 13 = 585$ grid points, minus 90 out of bounds, 9 green and 18 water points, leave 468 playable grid states, or 479 states after adding 10 putting states and the holed state $\Delta$. Unique action spaces include the use of the driver club only being available for the first shot, and only clubs that are the 6 iron or shorter are able to be used out of the bunker. These constraints were applied based on realistic golf gameplay.
+
+
+\bigskip
+
+\subsection*{Model Parameters}
+
+All fifteen shot types follow individual parameters from Table 1. The parameters for shot multipliers based on skill and lie come from Table 2. The parameters were inserted and used within our model. 
+
+\bigskip
+
+
+\noindent Figure 5 shows how $k$ shifts and spreads 1,000 simulated drives
+on the par 4.
+
+\begin{figure}[H]
+\centering
+\includegraphics[height=0.29\textheight]{figs/f1.png}
+\par\smallskip
+\small Figure 5. 1,000 simulated drives aimed at the pin for each skill level.
+\end{figure}
+
+\bigskip
+
+\noindent There are ten unique distance states (0.5 to 40 yards) for putting, with hypothetical make probabilities falling from 0.99 to 0.01. Each transition probability is estimated from $M = 500$ simulated shots. We solve with horizon $H = 15$ to represent the maximum decision epochs for each hole. Terminal penalty $B = 20$ ensures the model will prioritize entering the holed state. We use a fixed random seed.
+
+\bigskip
+
+\subsection*{Policy comparison}
+We compare the optimal policy with two rule-based benchmarks:
+\begin{itemize}
+\item \textbf{Aggressive:} Always aim directly at the hole (offset of 0) with the club that is closest to the distance between the ball and the hole. 
+\item \textbf{Conservative:} If beyond 100 yards, aim toward the fairway with a club covering at most 80\% of the remaining distance. Inside 100 yards, follow the aggressive policy. 
+\end{itemize}
+All policies are the same for putting. Each policy plays 3,000 simulated rounds using the estimated transition model. We report the mean and standard deviation of strokes on completed holes.
+
+\bigskip
+
+\section*{Results}
+\subsection*{400-yard par 4}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.88\textwidth]{figs/f4.png}
+\par\smallskip
+\small Figure 6. Par 4 layout with optimal club by location and optimal value by location ($h = 15$).
+\end{figure}
+
+\bigskip 
+
+The optimal policy found to use driver from the tee, to typically use woods and hybrids when far from the pin, and to use irons, wedges and pitches when closer, as represented in Figure 6. Interestingly, it aims away from the pin in 37 of 468 grid states. A sample of optimal decisions is below. 
+
+\bigskip
+
+\begin{center}
+\begin{tabular}{llcl}
+\toprule
+Location & Optimal action & Value & Next-best club\\
+\midrule
+Tee (400 yd out) & Driver, $0^\circ$ & 4.20 & 3 Wood, 4.32\\
+Fairway, 200 yd out & 5 Iron, $0^\circ$ & 3.51 & 4 Hybrid, 3.55\\
+Lower bunker, $(80, 240)$ & LW, $+15^\circ$ & 3.83 & --\\
+Lower bunker, $(90, 240)$ & LW, $+30^\circ$ & 3.83 & --\\
+Fairway, 50 yd out & Pitch, $0^\circ$ & 3.15 & Chip, 3.77\\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\small Table 3. Optimal actions and expected remaining costs at selected locations on the par 4.
+\end{center}
+
+\bigskip
+
+\noindent We highlight the decision out of the lower bunker, as the positive offsets angle the ball left, back toward the fairway, rather than aiming directly at the hole.
+
+
+\bigskip
+
+\subsection*{Policy performance}
+
+\bigskip 
+
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+Policy & Mean strokes & SD & Completion\\
+\midrule
+Optimal & 4.21 & 0.79 & 100\%\\
+Aggressive & 4.32 & 0.88 & 100\%\\
+Conservative & 5.29 & 0.87 & 100\%\\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\small Table 4. Simulated performance comparison of the optimal, aggressive, and conservative policies.
+\end{center}
+
+\bigskip
+
+\noindent The optimal policy's expected strokes from the tee is 4.21. On average, the optimal policy saves 0.11 strokes over the aggressive rule and 1.08 over the conservative rule.
+
+\bigskip
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.66\textwidth]{figs/f5.png}
+\par\smallskip
+\small Figure 7. Par 4 simulated score distributions.
+\end{figure}
+
+\bigskip
+
+\noindent The optimal and aggressive distributions are similar, both peaking at 4 strokes, but the optimal policy has a lower mean and less spread. This means, according to our model, that a golfer may be more advantaged to not always aim directly at the hole for each shot. 
+
+\bigskip
+
+\subsection*{Sensitivity to golfer skill $k$}
+
+
+Using the different $k$ values, we ran the par 4 model for each skill level.
+
+\bigskip
+
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+ & \multicolumn{3}{c}{Mean objective}\\
+Skill & Optimal & Aggressive & Conservative\\
+\midrule
+Advanced & 3.98 & 4.24 & 4.98\\
+Intermediate & 4.21 & 4.32 & 5.29\\
+Beginner & 4.57 & 5.14 & 5.75\\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\small Table 5. Mean objective by golfer skill level and policy.
+\end{center}
+
+\bigskip
+
+\noindent We find that optimal policy becomes more advantageous over aggressive and conservative policies as the golfer gets worse. According to the model, beginner golfers benefit the most from using the optimal policy rather than aiming straight at the hole. 
+
+
+\bigskip
+
+\section*{Limitations}
+This model is a heavily simplified picture of golf. Many variables, such as elevation, trees,
+wind, or weather are not included. The model treats lies as a few simple categories (tee box, fairway,
+rough, bunker) rather than modeling true lie quality or shot quality. Due to complexity, we chose to only include the simplest of variables that can still represent golf. 
+
+\bigskip
+
+\noindent Additionally, the model's parameters make strong assumptions about the golfer. Each club requires a known mean distance and SD, and distance and angular errors are assumed to be
+independent and normally distributed, so there are no shanks or other
+catastrophic mishits which could occur in real golf. Furthermore, aim is restricted to only five discrete offsets
+($-30^\circ$ to $30^\circ$ in $15^\circ$ steps) and the model does not include any physics for spin.
+
+\bigskip
+
+\noindent Putting is also simplified heavily, as the make probability is a hypothetical function of
+distance based on reported data. Putting in real golf requires much more than simply distance from the hole. Also, terrain is checked only where the
+ball lands, not where it rolls to, and water and out of bounds are a fixed
+one-stroke penalty with simplified relief.
+
+\bigskip
+
+\noindent Therefore, our results merely describe performance inside the fitted model, on these select holes. There are a number of ways we could improve this model, like by calibrating the shot and putting models on real data or by decreasing grid size to improve precision. We could also introduce a number of variables to account for conditions like wind or slope. Lastly, expanding the model to real life holes would allow for a real implementable tool for the user.
+
+
+\bigskip
+
+\section*{Code and Reproducibility}
+
+\noindent The Python implementation, simulations, and visualizations 
+used in this project are available in this linked 
+\href{https://github.com/praneelkh/mdp-golf}{\textbf{GitHub repository}}.
+
+\newpage
+
+
+\section*{References}
+
+\begin{enumerate}
+    \item \textit{PGA Putting statistics}.
+Retrieved from
+\url{https://www.pgatour.com/stats/putting}.
+    \item Generative AI: Code aid in Python and image insertion in \LaTeX
+\end{enumerate}
+
+\end{document}
